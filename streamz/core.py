@@ -1454,19 +1454,19 @@ class timed_window_unique(Stream):
             return x[self.key]
 
     def update(self, x, who=None, metadata=None):
-        self._retain_refs(metadata)
         y = self._get_key(x)
-        if self.keep == "last":
-            # remove key if already present so that emitted value
-            # will reflect elements' actual relative ordering
-            self._buffer.pop(y, None)
-            self._metadata_buffer.pop(y, None)
-            self._buffer[y] = x
-            self._metadata_buffer[y] = metadata
-        else:  # self.keep == "first"
-            if y not in self._buffer:
-                self._buffer[y] = x
-                self._metadata_buffer[y] = metadata
+        replacing = y in self._buffer
+        if replacing and self.keep != "last":
+            return self.last
+
+        # Retain first in case both rows share a reference counter.
+        self._retain_refs(metadata)
+        if replacing:
+            # Reinsert the key at the end to preserve last-seen order.
+            del self._buffer[y]
+            self._release_refs(self._metadata_buffer.pop(y))
+        self._buffer[y] = x
+        self._metadata_buffer[y] = metadata
         return self.last
 
     @gen.coroutine

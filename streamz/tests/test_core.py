@@ -453,6 +453,47 @@ def test_timed_window_unique():
         assert not L[-1]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("keep, retained", [("first", 0), ("last", 1)])
+async def test_timed_window_unique_duplicate_refs(keep, retained):
+    source = Stream(asynchronous=True)
+    window = source.timed_window_unique(60, key="id", keep=keep)
+    output = window.sink_to_list()
+    refs = [RefCounter(loop=window.loop) for _ in range(2)]
+    rows = [{"id": 1, "value": i} for i in range(2)]
+
+    # Emit both rows before the first window callback runs.
+    for row, ref in zip(rows, refs):
+        source.emit(row, metadata=[{"ref": ref}])
+
+    assert refs[retained].count == 1
+    assert refs[1 - retained].count == 0
+    await await_for(lambda: bool(output), timeout=2)
+    assert output == [(rows[retained],)]
+    assert refs[retained].count == 0
+
+
+@pytest.mark.asyncio
+async def test_timed_window_unique_reuses_ref():
+    source = Stream(asynchronous=True)
+    window = source.timed_window_unique(60, keep="last")
+    collector = window.collect()
+    completed = []
+    ref = RefCounter(loop=window.loop, cb=lambda: completed.append(True))
+
+    # No upstream reference is held across direct updates.
+    window.update(1, metadata=[{"ref": ref}])
+    window.update(1, metadata=[{"ref": ref}])
+    await await_for(lambda: bool(collector.cache), timeout=2)
+    assert ref.count == 1
+    assert not completed
+
+    collector.flush()
+    await await_for(lambda: bool(completed), timeout=2)
+    assert completed == [True]
+    assert ref.count == 0
+
+
 @gen_test()
 def test_timed_window():
     source = Stream(asynchronous=True)
